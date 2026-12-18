@@ -377,6 +377,22 @@ resident and the ~288 GB/s on-card bandwidth does the work instead of the
 1.42 GB/s link. This card is excellent exactly while the working set fits in
 8 GB and falls off a cliff the moment it does not.
 
+> **Correction / addendum (2026-12-18, from external work):** "not viable" is
+> specific to a **Q4_K_M** 27B, which does not fit in 8 GB. It is *not* a limit
+> on the parameter count. A **27B ternary model** (~1.6 bit/weight) fits entirely
+> in VRAM and runs well — exactly what the §5c INT8/DP4A result predicts, since
+> ternary matmul maps onto the card's fastest path (`dp4a`). The external project
+> `mambiux/p104-coding-agent-inference` reports a ternary 27B (Bonsai 2, PTQ1_0)
+> on a P104-100 at **~29 t/s single-token decode and ~42 t/s with a native MTP
+> draft head** (their figures, unverified by us; they note a KL-divergence caveat
+> and a host compiler-reliability issue), using custom sm_61 ternary + DP4A +
+> flash-attention kernels and a 48k 4-bit KV cache, all in 8 GB at `-pl 128`.
+> So the honest rule is: **it is the 8 GB working-set limit that matters, not the
+> parameter count** — fit the model in VRAM (by low-bit quantization) and a 27B
+> is viable; stream it over PCIe and any model dies. This also qualifies our
+> speculative-decoding loss (§5b): a *generic external* draft model loses, but a
+> model with a *built-in* MTP draft head is reported to win.
+
 ### vs the host iGPU (Iris Xe 80EU, Vulkan/Mesa) — tested 2026-12-17
 
 | 7B Q4_K_M | Prefill | **Generation** |
