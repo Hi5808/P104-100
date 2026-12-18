@@ -1,0 +1,12 @@
+[Unit]
+Description=Re-arm P104 Gen2 keeper after eGPU hot-plug
+# Triggered by udev (99-p104-gen2.rules) when 10de:1b87 appears.
+ConditionPathExists=/var/lib/p104/nvidia.ko
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+# Let udev finish binding the stock module and the TB tunnel settle before we
+# tear it down and insert the keeper build.
+ExecStartPre=/usr/bin/sleep 3
+ExecStart=/usr/bin/bash /var/lib/p104/swap.sh

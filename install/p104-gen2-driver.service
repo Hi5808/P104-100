@@ -1,0 +1,15 @@
+[Unit]
+Description=Swap in P104 Gen2-keeper patched nvidia driver
+DefaultDependencies=no
+After=basic.target systemd-udev-settle.service
+Before=display-manager.service nvidia-persistenced.service cardwired.service graphical.target
+ConditionPathExists=/var/lib/p104/nvidia.ko
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# swap.sh now exits 0 when the eGPU is absent, so a cold boot without it is not a failure.
+ExecStart=/usr/bin/bash /var/lib/p104/swap.sh
+
+[Install]
+WantedBy=graphical.target

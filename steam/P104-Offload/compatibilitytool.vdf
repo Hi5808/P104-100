@@ -1,0 +1,13 @@
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "P104-Offload"
+    {
+      "install_path" "."
+      "display_name" "P104 Offload (dGPU)"
+      "from_oslist"  "windows"
+      "to_oslist"    "linux"
+    }
+  }
+}

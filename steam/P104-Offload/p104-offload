@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# P104-Offload Steam compat tool.
+# Routes Proton games onto the discrete P104-100 in DESKTOP MODE only.
+# In Game Mode (gamescope) the output-less P104 cannot create a swapchain
+# (black screen), so games stay on the Intel iGPU there.
+# PCIe Gen2 link speed is handled by the patched nvidia driver keeper -> no
+# per-launch unlock / sudoers needed.
+BASE="/home/USER/.local/share/Steam/compatibilitytools.d/GE-Proton11-12-x86_64/proton"
+if [ -z "$GAMESCOPE_WAYLAND_DISPLAY" ] && [ "$XDG_CURRENT_DESKTOP" != "gamescope" ]; then
+    export __NV_PRIME_RENDER_OFFLOAD=1
+    export __VK_LAYER_NV_optimus=NVIDIA_only
+    export __GLX_VENDOR_LIBRARY_NAME=nvidia
+    export DXVK_FILTER_DEVICE_NAME="P104-100"
+    export VKD3D_FILTER_DEVICE_NAME="P104-100"
+fi
+exec "$BASE" "$@"

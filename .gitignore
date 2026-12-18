@@ -1,0 +1,5 @@
+# built kernel modules / artifacts (rebuild from source)
+*.ko
+*.ko.xz
+*.o
+*.mod*
