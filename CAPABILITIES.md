@@ -618,6 +618,86 @@ inference: whatever reads VRAM and ships nothing over PCIe runs at full card
 speed; this is the workload family the hardware was built for.
 
 
+## 5c. Four more frontiers (tested 2026-12-18)
+
+Four workloads that each either close an open claim or give the card a job that
+isn't LLM serving. All measured on the same box, same driver.
+
+### INT8 / DP4A is the card's *best* compute mode — not a Pascal wall
+
+We had flagged INT8/TensorRT as "might hit a Pascal support wall." It does not.
+GP104 (sm_61) has the `__dp4a` instruction, and `cublasGemmEx` with int8 inputs
+and int32 accumulate uses it:
+
+| precision | GEMM rate (N=8192) |
+|---|---|
+| FP32 (SGEMM) | 6.01 TFLOPS |
+| FP16 (HGEMM) | 0.11 TFLOPS |
+| **INT8 (DP4A)** | **25.86 TOPS** |
+
+(int8: 20.0 / 21.6 / 25.86 TOPS at N = 2048 / 4096 / 8192.)
+
+INT8 is **~4.3× the FP32 rate and ~235× the FP16 rate** — above the card's own
+17-TOPS spec-sheet figure. This flips the precision story: the card is not bad at
+low precision, it is bad at FP16 *specifically* (no native half-rate path on
+GP104). Anything that routes through DP4A int8 — compute-bound quantized
+inference, int8 CNN backbones, prompt-processing GEMMs — runs in the card's
+fastest mode. llama.cpp's Q4 token-gen does *not* use this path (it is
+bandwidth-bound and dequantizes), which is why that workload sees none of it.
+
+### Power floor: 90 W is the efficiency sweet spot for 24/7 duty
+
+Earlier we only tested power *up* (217 ≡ 180 W, clock-limited). Sweeping *down*
+(7B-Q4 tg128, single stream) shows efficiency rising monotonically toward the
+90 W floor:
+
+| PL (W) | tg t/s | avg W | tok/J |
+|---:|---:|---:|---:|
+| 90  | 31.39 | 89.7  | **0.350** |
+| 110 | 33.64 | 108.9 | 0.309 |
+| 130 | 34.95 | 128.4 | 0.272 |
+| 150 | 35.62 | 148.1 | 0.241 |
+| 180 | 37.05 | 164.8 | 0.225 |
+| 217 | 36.93 | 165.5 | 0.223 |
+
+At the 90 W floor the card keeps **85% of peak throughput for 54% of the power**
+— **57% better tok/J** than the 180 W default. For an always-on serving node,
+cap it at 90 W. (217 ≡ 180 again: the card never draws past ~165 W even when
+allowed more — it is clock-limited at the top bin, not power-limited.)
+
+### Vision: a compute-bound workload it handles well (ResNet-50, PyTorch 2.5.1)
+
+PyTorch 2.5.1+cu121 ships sm_61 cubins, so Pascal runs the stock wheel with **no
+"no kernel image" wall**. ResNet-50 inference:
+
+| precision / batch | img/s |
+|---|---:|
+| fp16 bs=1 | 136.6 |
+| fp16 bs=8 | 294.9 |
+| fp16 bs=32 | 348.7 |
+| **fp32 bs=32** | **448.4** |
+
+Two familiar tells: **fp32 beats fp16** (same no-fast-FP16 fact as HGEMM), and
+batching scales throughput 2.6× from bs=1 to bs=32 (the batching lever is
+universal, not an LLM quirk). Convolution is compute-bound, not bandwidth-bound,
+so unlike large-model token-gen it does not hit the PCIe/VRAM wall — a clean
+GTX-1070-class vision inference node.
+
+### Blender: a headless Cycles GPU render node
+
+BMW27 benchmark scene, Blender 4.2.3, Cycles on CUDA, 1080p, background render:
+
+- **52.5 s** per frame (51.7 s render + 0.75 s save), **100% GPU util**,
+  avg 108.8 W / peak 124.8 W, peak VRAM only **777 MiB**.
+- The driver also exposes an OptiX device, but GP104 has no RT cores, so CUDA is
+  the correct and only fast path.
+
+GTX-1070-class render time, trivial VRAM footprint, fully compute-bound — the
+card makes a perfectly good always-on Cycles render node, which is exactly the
+"stripped silicon inference/compute never touches" argument applied to graphics
+*rendering* (not real-time display, which is fused off).
+
+
 ### Reproducing
 
 Everything lives in `/var/lib/p104-ai` on the box (model, build tree, logs);
@@ -636,8 +716,18 @@ Two build landmines, both real time-wasters:
 
 ## 6. Open questions — not yet measured
 
-- Real cuBLAS/cuDNN peak (expected ~6–7 TFLOPS vs the 4.27 microbenchmark).
+Answered since first draft: INT8/DP4A compute (25.86 TOPS — see 5c, *not* a
+Pascal wall); the downward power/efficiency curve (90 W sweet spot — 5c);
+compute-bound vision (ResNet-50 — 5c); and GPU rendering (Blender Cycles — 5c).
+SGEMM peak is now measured at 6.01 TFLOPS (1.1.x), superseding the old 4.27
+microbenchmark figure.
+
+Still open:
+
+- cuDNN convolution peak in isolation (the ResNet-50 number is end-to-end, not a
+  bare conv microbenchmark).
 - Whether compute and render offload can safely share the card concurrently
-  (currently assumed no — see the safety rule).
+  (currently assumed no — see the safety rule; deliberately not tested, it has
+  wedged the box before).
 - NvFBC, which would need `xorg-x11-server-Xorg` layered to test at all.
 - Memory/core overclock headroom (GDDR5X, stock 5005 MHz).
